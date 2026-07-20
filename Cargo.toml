@@ -26,12 +26,12 @@ colored = "3.1"
 directories = "6.0"
 include_dir = "0.7"
 indicatif = "0.18"
-mdns-sd = "0.19"
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0.149"
-snmp2 = { version = "0.5.1", features = ["heap_buffers"] }
-tokio = { version = "1.52", features = ["full"] }
-toml = "1.1"
+mdns-sd = "0.20"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+snmp2 = { version = "0.5.2", features = ["heap_buffers"] }
+tokio = { version = "1.53", features = ["full"] }
+toml = "1"
 
 [dev-dependencies.cargo-husky]
 version = "1.5.0"
@@ -44,9 +44,6 @@ features = [
     "run-cargo-clippy",
     "run-cargo-fmt",
 ]
-
-[patch.crates-io]
-snmp2 = { git = "https://github.com/roboplc/snmp2.git", rev = "9234ce3c26ff06805f9a7136b67673f7c9e662b2" }
 
 [profile.dist]
 inherits = "release"
