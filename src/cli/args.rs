@@ -10,7 +10,16 @@ use std::path::PathBuf;
 
 /// Command-line arguments structure.
 #[derive(Parser, Debug)]
-#[command(version, about, long_about = None)]
+#[command(
+    version,
+    about,
+    long_about = None,
+    after_help = "Examples:\n  \
+        inkcheck 192.168.1.10 -e -m\n  \
+        inkcheck reception --output json\n  \
+        inkcheck scan --timeout 10\n\n\
+        Options given on the command line take precedence over the values stored for an alias."
+)]
 pub struct Args {
     #[command(subcommand)]
     pub command: Option<Commands>,
@@ -18,15 +27,15 @@ pub struct Args {
     /// IP address, hostname, or configuration alias of the printer.
     pub host: Option<String>,
 
-    /// Initialize a default configuration file.
+    /// Create a configuration file with example printers and print its location.
     #[arg(long, exclusive = true)]
     pub init: bool,
 
-    /// Protocol Version.
+    /// SNMP protocol version.
     #[arg(short = 'v', long, default_value_t = SnmpVersion::V2c, help_heading = "SNMP General")]
     pub snmp_version: SnmpVersion,
 
-    /// SNMP Service Port.
+    /// SNMP agent UDP port.
     #[arg(
         short = 'p',
         long,
@@ -35,48 +44,62 @@ pub struct Args {
     )]
     pub port: u16,
 
-    /// Community String.
+    /// Community string.
     #[arg(
         short = 'c',
         long,
+        env = "INKCHECK_COMMUNITY",
+        hide_env_values = true,
         default_value = "public",
         help_heading = "SNMP v1/v2c"
     )]
     pub community: String,
 
-    /// Username.
-    #[arg(short = 'u', long, help_heading = "SNMPv3")]
+    /// Security name (username).
+    #[arg(short = 'u', long, env = "INKCHECK_USERNAME", help_heading = "SNMPv3")]
     pub username: Option<String>,
 
-    /// Security Level.
+    /// Security level.
     #[arg(short = 'l', long, default_value_t = SecurityLevel::default(), help_heading = "SNMPv3")]
     pub security_level: SecurityLevel,
 
-    /// Authentication Protocol.
+    /// Authentication protocol.
     #[arg(short = 'a', long, default_value_t = AuthProtocol::default(), help_heading = "SNMPv3")]
     pub auth_protocol: AuthProtocol,
 
-    /// Authentication Password.
-    #[arg(short = 'A', long, help_heading = "SNMPv3")]
+    /// Authentication password. Prefer the environment variable to keep it out of shell history.
+    #[arg(
+        short = 'A',
+        long,
+        env = "INKCHECK_AUTH_PASSWORD",
+        hide_env_values = true,
+        help_heading = "SNMPv3"
+    )]
     pub auth_password: Option<String>,
 
-    /// Privacy Protocol.
+    /// Privacy (encryption) protocol.
     #[arg(short = 'x', long, default_value_t = PrivacyProtocol::default(), help_heading = "SNMPv3")]
     pub privacy_protocol: PrivacyProtocol,
 
-    /// Privacy Password.
-    #[arg(short = 'X', long, help_heading = "SNMPv3")]
+    /// Privacy password. Prefer the environment variable to keep it out of shell history.
+    #[arg(
+        short = 'X',
+        long,
+        env = "INKCHECK_PRIVACY_PASSWORD",
+        hide_env_values = true,
+        help_heading = "SNMPv3"
+    )]
     pub privacy_password: Option<String>,
 
-    /// Context Name.
+    /// Context name.
     #[arg(short = 'n', long, default_value_t = String::new(), help_heading = "SNMPv3")]
     pub context_name: String,
 
-    /// Path to a custom data directory.
+    /// Directory with custom printer OID mappings (JSON). Falls back to the built-in data.
     #[arg(short = 'd', long)]
     pub data_dir: Option<PathBuf>,
 
-    /// Show extended supply levels (drums, fusers, etc).
+    /// Show extra supplies (drums, fuser, waste reservoir) and the serial number.
     #[arg(short = 'e', long)]
     pub extra_supplies: bool,
 
@@ -84,19 +107,19 @@ pub struct Args {
     #[arg(short = 'm', long)]
     pub metrics: bool,
 
-    /// Timeout in seconds.
-    #[arg(short = 't', long, default_value_t = 5)]
+    /// Timeout in seconds for each SNMP request.
+    #[arg(short = 't', long, default_value_t = 5, value_parser = clap::value_parser!(u64).range(1..))]
     pub timeout: u64,
 
-    /// Retries.
+    /// Number of retries after a request times out.
     #[arg(short = 'r', long, default_value_t = 3)]
     pub retries: u8,
 
-    /// Select the visual theme for the CLI output.
+    /// Visual theme for the supply level bars.
     #[arg(long, default_value_t = CliTheme::default())]
     pub theme: CliTheme,
 
-    /// Select the output format.
+    /// Output format.
     #[arg(short = 'o', long, default_value_t = OutputFormat::default())]
     pub output: OutputFormat,
 }

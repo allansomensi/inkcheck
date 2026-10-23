@@ -1,11 +1,18 @@
+use crate::error::{AppError, ErrorKind};
 use colored::Colorize;
 use indicatif::{ProgressBar, ProgressStyle};
 use mdns_sd::{ResolvedService, ServiceDaemon, ServiceEvent};
 use std::{collections::HashMap, net::Ipv4Addr, time::Duration};
 use tokio::time::timeout;
 
-pub async fn run_mdns_scan(timeout_secs: u64) {
-    let mdns = ServiceDaemon::new().expect("Failed to start the mDNS daemon");
+/// Listens for mDNS announcements of printing services for `timeout_secs` seconds and
+/// prints the discovered devices.
+pub async fn run_mdns_scan(timeout_secs: u64) -> Result<(), AppError> {
+    let mdns = ServiceDaemon::new().map_err(|e| {
+        AppError::new(ErrorKind::Io(format!(
+            "failed to start the mDNS daemon: {e}"
+        )))
+    })?;
 
     // Main services announced by printers
     let service_types = [
@@ -35,9 +42,11 @@ pub async fn run_mdns_scan(timeout_secs: u64) {
         ProgressStyle::default_spinner()
             .tick_chars("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏")
             .template("{spinner:.yellow} {msg}")
-            .unwrap(),
+            .expect("static spinner template is valid"),
     );
-    pb.set_message("Scanning for network printers...");
+    pb.set_message(format!(
+        "Scanning for network printers ({timeout_secs}s)..."
+    ));
     pb.enable_steady_tick(Duration::from_millis(100));
 
     let mut found_printers = HashMap::new();
@@ -60,8 +69,14 @@ pub async fn run_mdns_scan(timeout_secs: u64) {
 
     pb.finish_and_clear();
 
+    // Stop the background browsing threads; failures here are irrelevant at this point.
+    let _ = mdns.shutdown();
+
     if found_printers.is_empty() {
-        println!("No printers found on the local network.");
+        println!(
+            "No printers found on the local network. Try a longer '--timeout', or check that \
+             multicast (mDNS) traffic is allowed on this network."
+        );
     } else {
         println!("\n✅ {}\n", "Discovered printers:".green().bold());
 
@@ -88,5 +103,12 @@ pub async fn run_mdns_scan(timeout_secs: u64) {
                 hostname
             );
         }
+
+        println!(
+            "\n{} inkcheck <IP ADDRESS>",
+            "Check supplies with:".dimmed()
+        );
     }
+
+    Ok(())
 }

@@ -1,5 +1,10 @@
-# InkCheck Configuration File
-# Define your printers below to access them via alias in the CLI.
+# Inkcheck Configuration File
+# Define your printers below to access them via alias in the CLI:
+#
+#   inkcheck office
+#
+# Options passed on the command line override the values stored here.
+# Keep this file private (chmod 600): it may contain SNMP passwords.
 
 # ==========================================
 # Example 1: Standard Printer (SNMP v2c)
