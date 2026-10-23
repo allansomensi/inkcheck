@@ -68,35 +68,17 @@ impl GenericDriver {
         oids: &Value,
         params: &SnmpClientParams,
     ) -> Result<Toners, AppError> {
+        let fetch_toner = |color| {
+            self.fetch_single_supply(oids, params, PrinterSupply::Toner, Some(color), |l, m| {
+                Toner::new(l, m, None)
+            })
+        };
+
         let (black, cyan, magenta, yellow) = tokio::try_join!(
-            self.fetch_single_supply(
-                oids,
-                params,
-                PrinterSupply::Toner,
-                Some(TonerColor::Black),
-                |l, m| Toner::new(l, m, None),
-            ),
-            self.fetch_single_supply(
-                oids,
-                params,
-                PrinterSupply::Toner,
-                Some(TonerColor::Cyan),
-                |l, m| Toner::new(l, m, None),
-            ),
-            self.fetch_single_supply(
-                oids,
-                params,
-                PrinterSupply::Toner,
-                Some(TonerColor::Magenta),
-                |l, m| Toner::new(l, m, None),
-            ),
-            self.fetch_single_supply(
-                oids,
-                params,
-                PrinterSupply::Toner,
-                Some(TonerColor::Yellow),
-                |l, m| Toner::new(l, m, None),
-            ),
+            fetch_toner(TonerColor::Black),
+            fetch_toner(TonerColor::Cyan),
+            fetch_toner(TonerColor::Magenta),
+            fetch_toner(TonerColor::Yellow),
         )?;
         Ok(Toners {
             black_toner: black,
@@ -116,45 +98,18 @@ impl GenericDriver {
             return Ok(Drums::default());
         }
 
-        let black_drum = self
-            .fetch_single_supply(
-                oids,
-                params,
-                PrinterSupply::Drum,
-                Some(TonerColor::Black),
-                |l, m| Drum::new(l, m, None),
-            )
-            .await?;
+        let fetch_drum = |color| {
+            self.fetch_single_supply(oids, params, PrinterSupply::Drum, Some(color), |l, m| {
+                Drum::new(l, m, None)
+            })
+        };
 
-        let cyan_drum = self
-            .fetch_single_supply(
-                oids,
-                params,
-                PrinterSupply::Drum,
-                Some(TonerColor::Cyan),
-                |l, m| Drum::new(l, m, None),
-            )
-            .await?;
-
-        let magenta_drum = self
-            .fetch_single_supply(
-                oids,
-                params,
-                PrinterSupply::Drum,
-                Some(TonerColor::Magenta),
-                |l, m| Drum::new(l, m, None),
-            )
-            .await?;
-
-        let yellow_drum = self
-            .fetch_single_supply(
-                oids,
-                params,
-                PrinterSupply::Drum,
-                Some(TonerColor::Yellow),
-                |l, m| Drum::new(l, m, None),
-            )
-            .await?;
+        let (black_drum, cyan_drum, magenta_drum, yellow_drum) = tokio::try_join!(
+            fetch_drum(TonerColor::Black),
+            fetch_drum(TonerColor::Cyan),
+            fetch_drum(TonerColor::Magenta),
+            fetch_drum(TonerColor::Yellow),
+        )?;
 
         Ok(Drums {
             black_drum,
@@ -174,34 +129,30 @@ impl GenericDriver {
             return Ok((None, None, None));
         }
 
-        // Fetch Serial Number
-        let serial_number = if let Some(oid_str) = oids
-            .get("info")
-            .and_then(|i| i.get("serial_number"))
-            .and_then(|s| s.as_str())
-        {
-            if !oid_str.is_empty() {
-                let oid = parse_oid_to_vec(oid_str)?;
-                Some(get_snmp_value::<String>(&oid, params).await?)
-            } else {
-                None
+        let fetch_serial = async {
+            match oids
+                .get("info")
+                .and_then(|i| i.get("serial_number"))
+                .and_then(|s| s.as_str())
+                .filter(|s| !s.is_empty())
+            {
+                Some(oid_str) => {
+                    let oid = parse_oid_to_vec(oid_str)?;
+                    get_snmp_value::<String>(&oid, params).await.map(Some)
+                }
+                None => Ok(None),
             }
-        } else {
-            None
         };
 
-        // Fetch Fuser & Reservoir
-        let fuser = self
-            .fetch_single_supply(oids, params, PrinterSupply::Fuser, None, |l, m| {
+        let (serial_number, fuser, reservoir) = tokio::try_join!(
+            fetch_serial,
+            self.fetch_single_supply(oids, params, PrinterSupply::Fuser, None, |l, m| {
                 Fuser::new(l, m, None)
-            })
-            .await?;
-
-        let reservoir = self
-            .fetch_single_supply(oids, params, PrinterSupply::Reservoir, None, |l, m| {
+            }),
+            self.fetch_single_supply(oids, params, PrinterSupply::Reservoir, None, |l, m| {
                 Reservoir::new(l, m, None)
-            })
-            .await?;
+            }),
+        )?;
 
         Ok((serial_number, fuser, reservoir))
     }
@@ -224,20 +175,18 @@ impl GenericDriver {
                 .and_then(|s| parse_oid_to_vec(s).ok())
         };
 
-        let mut total = None;
-        if let Some(oid) = fetch_metric_oid("total_impressions") {
-            total = Some(get_snmp_value::<i64>(&oid, params).await?);
-        }
+        let fetch_metric = |key: &'static str| async move {
+            match fetch_metric_oid(key) {
+                Some(oid) => get_snmp_value::<i64>(&oid, params).await.map(Some),
+                None => Ok(None),
+            }
+        };
 
-        let mut mono = None;
-        if let Some(oid) = fetch_metric_oid("mono_impressions") {
-            mono = Some(get_snmp_value::<i64>(&oid, params).await?);
-        }
-
-        let mut color = None;
-        if let Some(oid) = fetch_metric_oid("color_impressions") {
-            color = Some(get_snmp_value::<i64>(&oid, params).await?);
-        }
+        let (total, mono, color) = tokio::try_join!(
+            fetch_metric("total_impressions"),
+            fetch_metric("mono_impressions"),
+            fetch_metric("color_impressions"),
+        )?;
 
         Ok(Some(Metrics {
             total_impressions: total,
@@ -264,11 +213,16 @@ impl PrinterDriver for GenericDriver {
             ))
         })?;
 
-        let oids = load_printer(brand, printer_name, params.data_dir.clone())?;
-        let toners = self.fetch_toners(&oids, params).await?;
-        let drums = self.fetch_drums(&oids, params).await?;
-        let (serial_number, fuser, reservoir) = self.fetch_extras(&oids, params).await?;
-        let metrics = self.fetch_metrics(&oids, params).await?;
+        let oids = load_printer(brand, printer_name, params.data_dir.as_deref())?;
+
+        // Every value is fetched over its own SNMP session, so all groups can be
+        // queried concurrently instead of paying one round trip after another.
+        let (toners, drums, (serial_number, fuser, reservoir), metrics) = tokio::try_join!(
+            self.fetch_toners(&oids, params),
+            self.fetch_drums(&oids, params),
+            self.fetch_extras(&oids, params),
+            self.fetch_metrics(&oids, params),
+        )?;
 
         let mut printer = Printer::new(
             printer_name.to_string(),

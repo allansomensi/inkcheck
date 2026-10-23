@@ -1,4 +1,4 @@
-use crate::printer::supply::CalculateLevel;
+use crate::printer::supply::{CalculateLevel, level_percent};
 use serde::Serialize;
 
 /// Represents a waste toner container or ink reservoir.
@@ -26,14 +26,10 @@ impl Reservoir {
 impl CalculateLevel for Option<Reservoir> {
     /// Computes the fill percentage based on current and maximum levels.
     ///
-    /// Updates `level_percent` only if the reservoir exists and `max_level` is greater than zero.
+    /// Unknown or invalid levels (see [`level_percent`]) result in `None`.
     fn calculate_level_percent(&mut self) {
         if let Some(reservoir) = self {
-            if reservoir.max_level > 0 {
-                reservoir.level_percent = Some((reservoir.level * 100) / reservoir.max_level);
-            } else {
-                reservoir.level_percent = None;
-            }
+            reservoir.level_percent = level_percent(reservoir.level, reservoir.max_level);
         }
     }
 }

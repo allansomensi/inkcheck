@@ -1,4 +1,4 @@
-use crate::printer::supply::CalculateLevel;
+use crate::printer::supply::{CalculateLevel, level_percent};
 use serde::Serialize;
 use std::fmt::{Display, Formatter};
 
@@ -35,14 +35,10 @@ impl Toner {
 impl CalculateLevel for Option<Toner> {
     /// Computes the remaining life percentage based on current and maximum levels.
     ///
-    /// Updates `level_percent` only if the toner exists and `max_level` is greater than zero.
+    /// Unknown or invalid levels (see [`level_percent`]) result in `None`.
     fn calculate_level_percent(&mut self) {
         if let Some(toner) = self {
-            if toner.max_level > 0 {
-                toner.level_percent = Some((toner.level * 100) / toner.max_level);
-            } else {
-                toner.level_percent = None;
-            }
+            toner.level_percent = level_percent(toner.level, toner.max_level);
         }
     }
 }

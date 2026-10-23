@@ -1,73 +1,109 @@
 use super::{SnmpClientParams, create_snmp_session};
 use crate::error::{AppError, ErrorKind};
-use snmp2::{Oid, Value};
+use snmp2::{AsyncSession, Oid, Value};
+use std::net::SocketAddr;
 use tokio::time::timeout;
+
+/// Upper bound on SNMPv3 handshake recoveries (time sync, engine re-discovery) per request.
+///
+/// These recoveries do not consume a retry attempt, so they need their own limit to
+/// guarantee termination against a misbehaving agent.
+const MAX_HANDSHAKE_RECOVERIES: u8 = 3;
 
 /// Retrieves a single SNMP value for the specified OID, handling session initialization and retries.
 ///
-/// On each network timeout, the session is recreated to recover from dead or stale
-/// connections. SNMPv3 handshake errors (time sync, engine discovery) trigger targeted
-/// recovery without consuming a retry attempt.
+/// The request is attempted `retries + 1` times. Every network operation (including session
+/// creation and SNMPv3 engine discovery) is guarded by the configured timeout, and on each
+/// timeout the session is recreated to recover from dead or stale connections. SNMPv3
+/// handshake errors (time sync, engine discovery) trigger targeted recovery without consuming
+/// a retry attempt.
 pub async fn get_snmp_value<T>(oid: &[u64], ctx: &SnmpClientParams) -> Result<T, AppError>
 where
     T: FromSnmpValue,
 {
-    let mut session = create_snmp_session(ctx).await?;
     let oid_obj = Oid::from(oid).map_err(|_| AppError::new(ErrorKind::OidConversion))?;
+    let attempts = u16::from(ctx.retries) + 1;
 
-    for attempt in 1..=ctx.retries {
-        let result = timeout(ctx.timeout, session.get(&oid_obj)).await;
+    let mut session: Option<AsyncSession> = None;
+    let mut attempt = 0;
+    let mut handshake_recoveries = 0;
 
-        match result {
-            // 1. Network timeout — recreate the session to recover from dead connections.
-            //    The recreation is itself guarded by the same timeout. Any failure is
-            //    intentionally ignored: the next iteration will timeout again and
-            //    exhaust the retry budget naturally.
-            Err(_) => {
-                if attempt < ctx.retries
-                    && let Ok(Ok(new_session)) =
-                        timeout(ctx.timeout, create_snmp_session(ctx)).await
-                {
-                    session = new_session
+    while attempt < attempts {
+        // 1. (Re)create the session. The SNMPv3 engine discovery performs network I/O,
+        //    so it must be guarded by the timeout as well, otherwise an unreachable host
+        //    would hang forever.
+        let active = match session.as_mut() {
+            Some(active) => active,
+            None => match timeout(ctx.timeout, create_snmp_session(ctx)).await {
+                Ok(Ok(new_session)) => session.insert(new_session),
+                Ok(Err(e)) => return Err(e),
+                Err(_) => {
+                    attempt += 1;
+                    continue;
                 }
-                continue;
+            },
+        };
+
+        let mut reset_session = false;
+
+        match timeout(ctx.timeout, active.get(&oid_obj)).await {
+            // 2. Network timeout — drop the session so it gets recreated on the next attempt.
+            Err(_) => {
+                attempt += 1;
+                reset_session = true;
             }
 
-            // 2. SNMP library errors (protocol level)
+            // 3. SNMP library errors (protocol level)
             Ok(Err(error)) => match error {
                 // Auto-recovery: time synchronization updated internally by the library
-                snmp2::Error::AuthUpdated => continue,
+                snmp2::Error::AuthUpdated if handshake_recoveries < MAX_HANDSHAKE_RECOVERIES => {
+                    handshake_recoveries += 1;
+                }
 
                 // Auto-recovery: missing engine boots requires re-discovery
-                snmp2::Error::AuthFailure(snmp2::v3::AuthErrorKind::EngineBootsNotProvided) => {
-                    let _ = timeout(ctx.timeout, session.init()).await;
-                    continue;
+                snmp2::Error::AuthFailure(snmp2::v3::AuthErrorKind::EngineBootsNotProvided)
+                    if handshake_recoveries < MAX_HANDSHAKE_RECOVERIES =>
+                {
+                    handshake_recoveries += 1;
+                    let _ = timeout(ctx.timeout, active.init()).await;
                 }
 
                 // Fatal protocol errors — no point retrying
-                _ => return Err(AppError::new(ErrorKind::SnmpRequest(error.to_string()))),
+                _ => return Err(AppError::from(error)),
             },
 
-            // 3. Successful response
+            // 4. Successful response
             Ok(Ok(mut response)) => {
                 if response.error_status != 0 {
                     return Err(AppError::new(ErrorKind::SnmpRequest(format!(
-                        "SNMP logical error: code {}",
+                        "the agent returned error status {}",
                         response.error_status
                     ))));
                 }
 
                 return match response.varbinds.next() {
+                    Some((
+                        _,
+                        Value::NoSuchObject | Value::NoSuchInstance | Value::EndOfMibView,
+                    ))
+                    | None => Err(AppError::new(ErrorKind::OidNotFound)),
                     Some((_, value)) => T::from_snmp_value(value),
-                    None => Err(AppError::new(ErrorKind::OidNotFound)),
                 };
             }
         }
+
+        if reset_session {
+            session = None;
+        }
     }
 
-    Err(AppError::new(ErrorKind::SnmpRequest(
-        "Max retries exceeded or connection timed out".to_string(),
-    )))
+    Err(AppError::new(ErrorKind::SnmpRequest(format!(
+        "no response from {} after {attempts} attempt(s) ({}s timeout each). \
+         Check that the host is reachable and that the SNMP version and \
+         community/credentials are correct",
+        SocketAddr::new(ctx.ip, ctx.port),
+        ctx.timeout.as_secs()
+    ))))
 }
 
 /// A trait for converting SNMP [`Value`] types into Rust types.
@@ -434,12 +470,12 @@ mod tests {
 
         #[test]
         fn from_boolean_true() {
-            assert_eq!(bool::from_snmp_value(Value::Boolean(true)).unwrap(), true);
+            assert!(bool::from_snmp_value(Value::Boolean(true)).unwrap());
         }
 
         #[test]
         fn from_boolean_false() {
-            assert_eq!(bool::from_snmp_value(Value::Boolean(false)).unwrap(), false);
+            assert!(!bool::from_snmp_value(Value::Boolean(false)).unwrap());
         }
 
         #[test]

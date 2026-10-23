@@ -26,6 +26,8 @@ const YELLOW_DRUM_CODE: u8 = 0x7b;
 const FUSER_CODE: u8 = 0x6a;
 
 /// Scans a raw byte slice for a specific supply code pattern to extract its remaining percentage.
+///
+/// Values are encoded in hundredths of a percent; the result is clamped to `0..=100`.
 fn find_value_in_brother_bytes(bytes: &[u8], code: u8) -> Option<i64> {
     let pattern = [code, 0x01, 0x04];
 
@@ -34,7 +36,7 @@ fn find_value_in_brother_bytes(bytes: &[u8], code: u8) -> Option<i64> {
         if start + 4 <= bytes.len() {
             let result_bytes: [u8; 4] = bytes[start..start + 4].try_into().ok()?;
             let value = u32::from_be_bytes(result_bytes);
-            return Some((value / 100) as i64);
+            return Some(i64::from(value / 100).min(100));
         }
     }
     None
@@ -45,9 +47,16 @@ pub struct BrotherDriver;
 
 impl BrotherDriver {
     /// Fetches the serial number via SNMP.
-    async fn fetch_serial(&self, params: &SnmpClientParams) -> Result<Option<String>, AppError> {
+    ///
+    /// The serial number is informational only, so a failure here yields `None`
+    /// instead of aborting the whole query.
+    async fn fetch_serial(&self, params: &SnmpClientParams) -> Option<String> {
         let oid = &[1, 3, 6, 1, 2, 1, 43, 5, 1, 1, 17, 1];
-        Ok(Some(get_snmp_value(oid, params).await?))
+        get_snmp_value::<String>(oid, params)
+            .await
+            .ok()
+            .map(|serial| serial.trim().to_string())
+            .filter(|serial| !serial.is_empty())
     }
 
     /// Determines the correct OID based on the model and fetches the maintenance binary blob.
@@ -111,11 +120,12 @@ impl PrinterDriver for BrotherDriver {
         params: &SnmpClientParams,
         printer_name: &str,
     ) -> Result<Printer, AppError> {
-        // Fetch Serial Number
-        let serial_number = self.fetch_serial(params).await?;
-
-        // Fetch Maintenance Data
-        let bytes = self.fetch_maintenance_data(params, printer_name).await?;
+        // Fetch the serial number and the maintenance data concurrently
+        let (serial_number, bytes) = tokio::join!(
+            self.fetch_serial(params),
+            self.fetch_maintenance_data(params, printer_name)
+        );
+        let bytes = bytes?;
 
         // Parse Supplies
         let toners = self.extract_toners(&bytes);
@@ -231,6 +241,22 @@ mod tests {
         );
 
         assert_eq!(find_value_in_brother_bytes(&bytes_color, 0x99), None);
+    }
+
+    #[test]
+    fn test_value_is_clamped_to_100() {
+        // 0x00002774 = 10100 -> 101%
+        let bytes = [BLACK_TONER_CODE, 0x01, 0x04, 0x00, 0x00, 0x27, 0x74];
+        assert_eq!(
+            find_value_in_brother_bytes(&bytes, BLACK_TONER_CODE),
+            Some(100)
+        );
+    }
+
+    #[test]
+    fn test_truncated_value_is_ignored() {
+        let bytes = [BLACK_TONER_CODE, 0x01, 0x04, 0x00, 0x00];
+        assert_eq!(find_value_in_brother_bytes(&bytes, BLACK_TONER_CODE), None);
     }
 
     #[test]

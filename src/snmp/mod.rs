@@ -8,7 +8,11 @@ use snmp2::{
     AsyncSession,
     v3::{self},
 };
-use std::{net::Ipv4Addr, path::PathBuf, time::Duration};
+use std::{
+    net::{IpAddr, SocketAddr},
+    path::PathBuf,
+    time::Duration,
+};
 use value::get_snmp_value;
 use version::SnmpVersion;
 
@@ -19,7 +23,7 @@ pub mod version;
 /// Encapsulates all necessary parameters to establish an SNMP connection.
 #[derive(Clone, Debug)]
 pub struct SnmpClientParams {
-    pub ip: Ipv4Addr,
+    pub ip: IpAddr,
     pub port: u16,
     pub community: String,
     pub username: Option<String>,
@@ -39,7 +43,7 @@ pub struct SnmpClientParams {
 
 impl SnmpClientParams {
     /// Constructs client parameters from parsed CLI arguments and resolved IP.
-    pub fn from_args(args: &Args, ip: Ipv4Addr) -> Self {
+    pub fn from_args(args: &Args, ip: IpAddr) -> Self {
         Self {
             ip,
             port: args.port,
@@ -52,7 +56,8 @@ impl SnmpClientParams {
             security_level: args.security_level,
             context_name: args.context_name.clone(),
             version: args.snmp_version,
-            timeout: Duration::from_secs(args.timeout),
+            // A zero timeout would make every request fail instantly.
+            timeout: Duration::from_secs(args.timeout.max(1)),
             retries: args.retries,
             data_dir: args.data_dir.clone(),
             extra_supplies: args.extra_supplies,
@@ -63,7 +68,8 @@ impl SnmpClientParams {
 
 /// Establishes an asynchronous SNMP session based on version.
 pub async fn create_snmp_session(ctx: &SnmpClientParams) -> Result<AsyncSession, AppError> {
-    let agent_address = format!("{}:{}", ctx.ip, ctx.port);
+    // `SocketAddr` takes care of bracketing IPv6 addresses.
+    let agent_address = SocketAddr::new(ctx.ip, ctx.port);
 
     match ctx.version {
         SnmpVersion::V1 => AsyncSession::new_v1(agent_address, ctx.community.as_bytes(), 0)
@@ -81,7 +87,7 @@ pub async fn create_snmp_session(ctx: &SnmpClientParams) -> Result<AsyncSession,
 /// Helper function to construct and initialize an SNMPv3 session.
 async fn build_v3_session(
     ctx: &SnmpClientParams,
-    address: String,
+    address: SocketAddr,
 ) -> Result<AsyncSession, AppError> {
     let username = ctx
         .username
@@ -138,7 +144,7 @@ async fn build_v3_session(
     // Perform Engine ID discovery
     session.init().await.map_err(|e| {
         AppError::new(ErrorKind::SnmpRequest(format!(
-            "SNMPv3 discovery failed: {e:?}"
+            "SNMPv3 engine discovery failed: {e}"
         )))
     })?;
 
@@ -148,7 +154,13 @@ async fn build_v3_session(
 /// Retrieves the printer name (hrDeviceDescr) via SNMP.
 pub async fn get_printer_name(ctx: &SnmpClientParams) -> Result<String, AppError> {
     const HR_DEVICE_DESCR_OID: &[u64] = &[1, 3, 6, 1, 2, 1, 25, 3, 2, 1, 3, 1];
-    get_snmp_value::<String>(HR_DEVICE_DESCR_OID, ctx).await
+    let name = get_snmp_value::<String>(HR_DEVICE_DESCR_OID, ctx).await?;
+
+    // Some devices pad the description with NUL bytes or whitespace, which would
+    // otherwise break the exact model lookup in the data files.
+    Ok(name
+        .trim_matches(|c: char| c == '\0' || c.is_whitespace())
+        .to_string())
 }
 
 /// Orchestrates driver selection and data fetching.

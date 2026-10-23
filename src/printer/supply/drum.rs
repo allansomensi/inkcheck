@@ -1,4 +1,4 @@
-use crate::printer::supply::CalculateLevel;
+use crate::printer::supply::{CalculateLevel, level_percent};
 use serde::Serialize;
 
 /// Represents a single imaging drum unit, tracking its current usage and maximum capacity.
@@ -34,15 +34,10 @@ pub struct Drums {
 impl CalculateLevel for Option<Drum> {
     /// Computes the remaining life percentage based on current and maximum levels.
     ///
-    /// Updates `level_percent` only if the drum exists and `max_level` is greater than zero
-    /// to avoid division by zero errors.
+    /// Unknown or invalid levels (see [`level_percent`]) result in `None`.
     fn calculate_level_percent(&mut self) {
         if let Some(drum) = self {
-            if drum.max_level > 0 {
-                drum.level_percent = Some((drum.level * 100) / drum.max_level);
-            } else {
-                drum.level_percent = None;
-            }
+            drum.level_percent = level_percent(drum.level, drum.max_level);
         }
     }
 }

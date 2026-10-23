@@ -1,4 +1,4 @@
-use crate::printer::supply::CalculateLevel;
+use crate::printer::supply::{CalculateLevel, level_percent};
 use serde::Serialize;
 
 /// Represents the printer's fuser unit, responsible for bonding toner to paper.
@@ -25,14 +25,10 @@ impl Fuser {
 impl CalculateLevel for Option<Fuser> {
     /// Computes the remaining life percentage based on current and maximum levels.
     ///
-    /// Updates `level_percent` only if the fuser exists and `max_level` is valid (greater than zero).
+    /// Unknown or invalid levels (see [`level_percent`]) result in `None`.
     fn calculate_level_percent(&mut self) {
         if let Some(fuser) = self {
-            if fuser.max_level > 0 {
-                fuser.level_percent = Some((fuser.level * 100) / fuser.max_level);
-            } else {
-                fuser.level_percent = None;
-            }
+            fuser.level_percent = level_percent(fuser.level, fuser.max_level);
         }
     }
 }
