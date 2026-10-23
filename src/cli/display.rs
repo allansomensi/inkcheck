@@ -2,7 +2,7 @@ use crate::{
     cli::{output::OutputFormat, progress::show_progress, theme::CliTheme},
     printer::Printer,
 };
-use colored::Colorize;
+use colored::{Color, Colorize};
 
 /// Display the formatted values.
 pub fn show_printer_values(
@@ -27,17 +27,21 @@ pub fn show_printer_values(
 
     // Since Toner, Drum, and Fuser are different structs, we use a macro
     // to access the `.level_percent` field regardless of the specific type.
+    // Evaluates to `true` when a line was printed.
     macro_rules! render {
-        ($label:literal, $label_color:literal, $target:expr, $bar_color:expr) => {
-            // Check if the parent struct exists
-            if let Some(item) = $target.as_ref() {
-                // Check if the `level_percent` field exists within it
-                if let Some(level) = item.level_percent {
-                    show_progress($label, $label_color, level as u8, $bar_color, *theme);
+        ($label:literal, $label_color:expr, $target:expr, $bar_color:expr) => {
+            match $target.as_ref().and_then(|item| item.level_percent) {
+                Some(level) => {
+                    let level = u8::try_from(level.clamp(0, 100)).unwrap_or_default();
+                    show_progress($label, $label_color, level, $bar_color, *theme);
+                    true
                 }
+                None => false,
             }
         };
     }
+
+    let print_unavailable = || println!("{:>12}", "No data".dimmed());
 
     // Header
     println!("{} {}", "Printer:".bright_cyan().bold(), printer.name);
@@ -51,10 +55,20 @@ pub fn show_printer_values(
     println!("--> {}\n", "Toner:".bright_white().bold());
     let t = &printer.toners;
 
-    render!("Black", "bright_white", t.black_toner, "white");
-    render!("Cyan", "bright_cyan", t.cyan_toner, "cyan");
-    render!("Magenta", "bright_magenta", t.magenta_toner, "magenta");
-    render!("Yellow", "bright_yellow", t.yellow_toner, "yellow");
+    let toner_lines = [
+        render!("Black", Color::BrightWhite, t.black_toner, Color::White),
+        render!("Cyan", Color::BrightCyan, t.cyan_toner, Color::Cyan),
+        render!(
+            "Magenta",
+            Color::BrightMagenta,
+            t.magenta_toner,
+            Color::Magenta
+        ),
+        render!("Yellow", Color::BrightYellow, t.yellow_toner, Color::Yellow),
+    ];
+    if !toner_lines.contains(&true) {
+        print_unavailable();
+    }
 
     // Extra Supplies
     if extra_supplies {
@@ -62,47 +76,72 @@ pub fn show_printer_values(
 
         println!("\n\n--> {}\n", "Drum:".bright_white().bold());
 
-        render!("Black", "bright_white", d.black_drum, "white");
-        render!("Cyan", "bright_cyan", d.cyan_drum, "cyan");
-        render!("Magenta", "bright_magenta", d.magenta_drum, "magenta");
-        render!("Yellow", "bright_yellow", d.yellow_drum, "yellow");
+        let drum_lines = [
+            render!("Black", Color::BrightWhite, d.black_drum, Color::White),
+            render!("Cyan", Color::BrightCyan, d.cyan_drum, Color::Cyan),
+            render!(
+                "Magenta",
+                Color::BrightMagenta,
+                d.magenta_drum,
+                Color::Magenta
+            ),
+            render!("Yellow", Color::BrightYellow, d.yellow_drum, Color::Yellow),
+        ];
+        if !drum_lines.contains(&true) {
+            print_unavailable();
+        }
 
         // Other parts
         if printer.fuser.is_some() || printer.reservoir.is_some() {
             println!("\n\n--> {}\n", "Other:".bright_white().bold());
 
-            render!("Fuser", "white", printer.fuser, "white");
+            render!("Fuser", Color::White, printer.fuser, Color::White);
 
             let reservoir_color = printer
                 .reservoir
                 .as_ref()
                 .and_then(|r| r.level_percent)
-                .map(|l| if l == 100 { "green" } else { "red" })
-                .unwrap_or("white");
+                .map(|l| if l == 100 { Color::Green } else { Color::Red })
+                .unwrap_or(Color::White);
 
-            render!("Reservoir", "white", printer.reservoir, reservoir_color);
+            render!(
+                "Reservoir",
+                Color::White,
+                printer.reservoir,
+                reservoir_color
+            );
         }
     }
 
     // Metrics
-    if metrics && let Some(m) = &printer.metrics {
-        println!("\n\n--> {}", "Metrics:".bright_white().bold());
+    if metrics {
+        println!("\n\n--> {}\n", "Metrics:".bright_white().bold());
 
-        if let Some(total) = m.total_impressions {
-            println!(
-                "\n{} {total} pages",
-                "Total impressions:".bright_cyan().bold()
-            );
+        let m = printer.metrics.unwrap_or_default();
+        let mut printed = false;
+
+        for (label, value) in [
+            ("Total impressions:", m.total_impressions),
+            ("Mono:", m.mono_impressions),
+            ("Color:", m.color_impressions),
+        ] {
+            if let Some(value) = value {
+                println!("{} {value} pages", label.bright_cyan().bold());
+                printed = true;
+            }
         }
-        if let Some(mono) = m.mono_impressions {
-            println!("{} {mono} pages", "Mono:".bright_cyan().bold());
-        }
-        if let Some(color) = m.color_impressions {
-            println!("{} {color} pages", "Color:".bright_cyan().bold());
+
+        if !printed {
+            println!("{}", "Not available for this printer.".dimmed());
         }
     }
 
     println!();
+}
+
+/// Quotes a CSV field, escaping embedded quotes as required by RFC 4180.
+fn csv_quote(field: &str) -> String {
+    format!("\"{}\"", field.replace('"', "\"\""))
 }
 
 /// Formats and prints the printer data as a CSV record to standard output.
@@ -110,10 +149,10 @@ pub fn show_printer_values(
 /// This output includes the printer name, serial number, toner levels,
 /// and total impression metrics in a comma-separated format.
 fn render_csv(printer: &Printer) {
-    let printer_name = printer.name.clone();
     let header = "Name,Serial,Black_Toner,Cyan_Toner,Magenta_Toner,Yellow_Toner,Total_Impressions";
 
-    let serial = printer.serial_number.as_deref().unwrap_or("N/A");
+    let name = csv_quote(&printer.name);
+    let serial = csv_quote(printer.serial_number.as_deref().unwrap_or("N/A"));
     let bt = printer
         .toners
         .black_toner
@@ -151,5 +190,16 @@ fn render_csv(printer: &Printer) {
         .unwrap_or_default();
 
     println!("{header}");
-    println!("\"{printer_name}\",\"{serial}\",{bt},{ct},{mt},{yt},{total_impr}");
+    println!("{name},{serial},{bt},{ct},{mt},{yt},{total_impr}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::csv_quote;
+
+    #[test]
+    fn csv_fields_are_escaped() {
+        assert_eq!(csv_quote("Brother MFC"), "\"Brother MFC\"");
+        assert_eq!(csv_quote("A \"B\", C"), "\"A \"\"B\"\", C\"");
+    }
 }
