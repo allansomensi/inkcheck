@@ -34,6 +34,20 @@ body:
       label: Expected behavior
       description: A clear description of what you expected to happen.
 
+  - type: input
+    id: version
+    attributes:
+      label: Inkcheck version
+      description: Output of `inkcheck --version`.
+      placeholder: inkcheck 0.5.2
+
+  - type: input
+    id: printer
+    attributes:
+      label: Printer model
+      description: Brand and model of the printer, if the bug is related to a specific device.
+      placeholder: Brother MFC-L8900CDW
+
   - type: textarea
     id: context
     attributes:

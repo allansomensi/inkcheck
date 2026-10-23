@@ -1,6 +1,6 @@
 name: Feature Request
 title: '[feat] '
-description: Suggest an feature idea
+description: Suggest a feature idea
 labels: ['type: feature request']
 
 body:

@@ -1,6 +1,6 @@
 # Contributing 🚀
 
-Thank you for considering contributing to **InkCheck**! Your contributions help improve the tool and make it more useful for everyone. Below is a guide to help you get started with the contribution process.
+Thank you for considering contributing to **Inkcheck**! Your contributions help improve the tool and make it more useful for everyone. Below is a guide to help you get started with the contribution process.
 
 ## How to Contribute
 
@@ -20,9 +20,13 @@ git checkout -b your-feature-branch
 
 In the `assets/data` directory, you'll find JSON files containing **SNMP OIDs** for different printer brands. These OIDs are crucial for retrieving supply data from printers.
 
-If you'd like to contribute additional printer models, please add the OIDs for those models to the appropriate JSON file in the src/data directory. Contributions of new printer OIDs are highly appreciated, as they help expand the compatibility to support more printer models.
+If you'd like to contribute additional printer models, please add the OIDs for those models to the appropriate JSON file in the `assets/data` directory. Contributions of new printer OIDs are highly appreciated, as they help expand the compatibility to support more printer models.
 
-**Note:** The structure of the OID fields is fixed. Whether or not a printer has a specific feature (like toner, drum, fuser, etc.), the field must exist in the JSON file. If the printer does not support a particular feature, the respective fields should be left blank.
+**How files are matched:** the file name is the brand, i.e. the first word of the printer description reported over SNMP (`hrDeviceDescr`), compared case-insensitively (e.g. `Xerox ...` → `xerox.json`). Inside the file, each key is the **full** printer description.
+
+**Note:** The structure of the OID fields is fixed (`info`, `toner`, `drum`, `fuser`, `reservoir`, `metrics`). If the printer does not support a particular feature, the respective fields can be left blank or omitted entirely.
+
+**Testing locally:** you don't need to rebuild Inkcheck to try a new mapping. Put your JSON file in any directory and run `inkcheck <HOST> --data-dir <DIR> -e -m`. Files in that directory take precedence over the built-in ones.
 
 For example, in the case of a **Xerox** printer:
 
@@ -76,7 +80,7 @@ For a printer like the **B431**, fields that are not in use can either be includ
 Before submitting your changes, please make sure that your code follows the project's coding standards. We recommend using the `just` command to perform linting and check your code with **Clippy**. To do this, run:
 
 
-```elixir
+```bash
 just lint
 ```
 
